@@ -69,6 +69,9 @@ h1{font-size:20px;margin:0;font-weight:800;font-stretch:112%}
 .stats div{background:var(--card);border-radius:14px;padding:12px 14px}
 .stats b{display:block;font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}
 .stats span{color:var(--dim);font-size:13px}
+.stats.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stats small{display:block;color:var(--dim);font-size:13px;line-height:1.3}
+.ok{color:#1fbf5f}.bad{color:#f0a400}
 </style>
 <section>
   <div class="fig"><svg id="chart"></svg></div>
@@ -76,6 +79,10 @@ h1{font-size:20px;margin:0;font-weight:800;font-stretch:112%}
     <div><span>Minimum</span><b id="mn">--</b></div>
     <div><span>Durchschnitt</span><b id="av">--</b></div>
     <div><span>Maximum</span><b id="mx">--</b></div>
+  </div>
+  <div class="stats two">
+    <div><span>HRV (RMSSD, 1 min)</span><b id="hrv">--</b><small id="hrvn">wartet auf Daten</small></div>
+    <div><span>Hautkontakt</span><b id="skin">--</b><small id="skinn">wartet auf Daten</small></div>
   </div>
 </section>
 
@@ -112,7 +119,8 @@ h2{font-size:16px;margin:0 0 8px}
     <li>Hier auf <b>Verbinden</b> tippen und das Fitbit Air in der Liste wählen.</li>
     <li>Der Bildschirm bleibt an, solange die Seite offen ist. Bricht die Verbindung ab, verbindet sie sich automatisch neu.</li>
   </ol>
-  <p>Funktioniert in Chrome / Edge auf Android, Windows, macOS und ChromeOS. Auf dem iPhone braucht es einen Browser mit Web Bluetooth (z. B. Bluefy). Puls-Teilen kostet am Tracker zusätzlich Akku.</p>
+  <p>HRV wird als RMSSD über die letzte Minute aus den Abständen zwischen den Herzschlägen berechnet. Am aussagekräftigsten ist sie in Ruhe, z. B. morgens im Sitzen. Bei Bewegung sinkt sie und wird ungenauer.</p>
+  <p>Funktioniert in Chrome / Edge auf Android und am Computer. Auf dem iPhone in Bluefy öffnen. Puls-Teilen kostet am Tracker zusätzlich Akku.</p>
 </section>
 
 </div>
@@ -138,14 +146,46 @@ const zoneOf=b=>{const p=b/hrMax();let z=0;Z.forEach((x,i)=>{if(p>=x.lo)z=i});re
 function setStatus(txt,cls){$('status').textContent=txt;$('dot').className='dot '+(cls||'')}
 function msg(t){$('msg').textContent=t||''}
 
+// Heart Rate Measurement (0x2A37): Flags, HR, [Energie], [RR-Intervalle in 1/1024 s]
 function parse(v){
-  const f=v.getUint8(0);
-  return (f&1)?v.getUint16(1,true):v.getUint8(1);
+  const f=v.getUint8(0); let o=1, bpm;
+  if(f&1){bpm=v.getUint16(o,true);o+=2}else{bpm=v.getUint8(o);o+=1}
+  const contactSupported=!!(f&4), contact=!!(f&2);
+  if(f&8) o+=2; // Energie überspringen
+  const rr=[];
+  if(f&16) while(o+1<v.byteLength){rr.push(v.getUint16(o,true)/1024*1000);o+=2}
+  return {bpm,contactSupported,contact,rr};
+}
+let rrs=[]; // {t,ms}
+let rrSeen=false, contactSeen=false, connT=0;
+function addRR(list,t){
+  for(const ms of list){
+    if(ms<300||ms>2000) continue;               // unplausibel
+    const prev=rrs.length?rrs[rrs.length-1].ms:0;
+    if(prev && Math.abs(ms-prev)/prev>.25) {rrs.push({t,ms,bad:true});continue} // Artefakt
+    rrs.push({t,ms});
+  }
+  rrs=rrs.filter(r=>r.t>t-60e3);
+}
+function hrvCalc(){
+  const g=rrs.filter(r=>!r.bad); if(g.length<10) return null;
+  let s=0,n=0; for(let i=1;i<g.length;i++){const d=g[i].ms-g[i-1].ms;s+=d*d;n++}
+  return Math.sqrt(s/n);
+}
+function extras(p,t){
+  if(p.rr.length){rrSeen=true;addRR(p.rr,t)}
+  const h=hrvCalc();
+  if(h!=null){$('hrv').textContent=Math.round(h)+' ms';$('hrvn').textContent=(rrs.filter(r=>!r.bad).length)+' Schläge in der letzten Minute'}
+  else if(rrSeen){$('hrv').textContent='…';$('hrvn').textContent='sammelt Schläge – bitte ruhig halten'}
+  else if(t-connT>20e3){$('hrv').textContent='–';$('hrvn').textContent='Fitbit Air sendet keine RR-Intervalle'}
+  if(p.contactSupported){contactSeen=true;$('skin').textContent=p.contact?'Ja':'Nein';$('skin').className=p.contact?'ok':'bad';$('skinn').textContent=p.contact?'Band sitzt gut':'Band enger stellen oder verschieben'}
+  else if(!contactSeen&&t-connT>20e3){$('skin').textContent='–';$('skin').className='';$('skinn').textContent='wird vom Fitbit Air nicht gemeldet'}
 }
 let lastT=0;
 function onHR(e){
-  const b=parse(e.target.value); if(!b) return;
-  const t=Date.now();
+  const p=parse(e.target.value), b=p.bpm, t=Date.now();
+  extras(p,t);
+  if(!b) return;
   if(lastT){const dt=Math.min((t-lastT)/1000,5);zoneSec[zoneOf(b)]+=dt}
   lastT=t;
   data.push({t,b}); if(data.length>20000) data.shift();
@@ -194,6 +234,7 @@ async function connectGatt(){
   chr=await svc.getCharacteristic(HR_CHR);
   chr.addEventListener('characteristicvaluechanged',onHR);
   await chr.startNotifications();
+  connT=Date.now(); rrs=[];
   tries=0; setStatus('Verbunden · '+(dev.name||'Tracker'),'on'); msg('');
   $('conn').textContent='Trennen'; $('conn').classList.add('off');
   keepAwake();
@@ -221,7 +262,7 @@ $('conn').addEventListener('click',async()=>{
   }
 });
 $('age').addEventListener('change',()=>{const v=+$('age').value;if(v>=10&&v<=100){age=v;try{localStorage.setItem('pl-age',v)}catch(e){}zones()}});
-$('reset').addEventListener('click',()=>{data=[];zoneSec.fill(0);lastT=0;stats();draw();zones()});
+$('reset').addEventListener('click',()=>{data=[];rrs=[];zoneSec.fill(0);lastT=0;stats();draw();zones()});
 $('copy').addEventListener('click',async()=>{
   const csv='zeit,bpm\n'+data.map(d=>new Date(d.t).toLocaleString('de-AT')+','+d.b).join('\n');
   try{await navigator.clipboard.writeText(csv);msg(data.length+' Messwerte kopiert.')}catch(e){msg('Kopieren nicht möglich.')}
