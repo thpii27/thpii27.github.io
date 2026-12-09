@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f0f12">
+<title>Puls Live</title>
+<meta name="claude:search" content="Eine Live-Pulsanzeige, die sich per Bluetooth mit einem Fitness-Tracker verbindet und die Herzfrequenz groß in Echtzeit anzeigt. Man tippt auf Verbinden, wählt das Gerät und sieht Schläge pro Minute, Verlaufskurve, Minimum, Durchschnitt, Maximum und Pulszonen. Dunkle, ruhige Oberfläche mit pulsierendem Herz, ähnlich einer Gym-Gerät-Anzeige.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+/* VOICE: ruhig, klinisch-sportlich, eine Zahl dominiert
+   IDEA: Display eines Laufbands / Pulsmonitors
+   PICTURE: riesige BPM-Zahl mit pulsierendem Herz, darunter Live-Kurve
+   COLOUR/TYPE: Fast-Schwarz, Weiß, Signalrot; Archivo
+   LAYOUT: eine Spalte, Zahl oben, Kurve, Werte, Zonen */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f0f12);--ink:light-dark(#111,#f3f3f3);--dim:light-dark(#6b6b70,#8b8b93);--line:light-dark(#e6e6e9,#24242a);--red:#e4002b;--card:light-dark(#f5f5f6,#17171c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Archivo",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:720px;margin:0 auto;padding:clamp(16px,4vw,40px) max(5vw,16px)}
+button{font:inherit;min-height:44px;border-radius:12px;border:0;padding:0 18px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:20px;margin:0;font-weight:800;font-stretch:112%}
+.st{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:14px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--dim)}
+.dot.on{background:#1fbf5f}.dot.wait{background:#f0a400}
+#conn{background:var(--red);color:#fff;font-weight:700}
+#conn.off{background:var(--card);color:var(--ink)}
+</style>
+<header>
+  <h1>Puls Live</h1>
+  <div class="st"><span class="dot" id="dot"></span><span id="status">Nicht verbunden</span></div>
+</header>
+
+<style>
+.hero{display:flex;align-items:center;justify-content:center;gap:clamp(12px,4vw,32px);padding:clamp(24px,6vw,56px) 0 12px}
+.heart{width:clamp(56px,14vw,96px);color:var(--red);transform-origin:center}
+.heart.beat{animation:beat .35s ease-out}
+@keyframes beat{0%{transform:scale(1)}30%{transform:scale(1.18)}100%{transform:scale(1)}}
+.bpm{font-size:clamp(96px,30vw,200px);font-weight:800;font-stretch:112%;line-height:.9;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.unit{color:var(--dim);font-size:18px;font-weight:600;margin-top:4px}
+.zone{text-align:center;font-weight:700;min-height:28px}
+.ctr{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:14px 0 6px}
+</style>
+<section>
+  <div class="hero">
+    <svg class="heart" id="heart" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2.1 0 3.9 1.2 5.4 3.1 1.5-1.9 3.3-3.1 5.4-3.1 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z"/></svg>
+    <div><div class="bpm" id="bpm" aria-live="polite">--</div><div class="unit">Schläge / Minute</div></div>
+  </div>
+  <div class="zone" id="zone"></div>
+  <div class="ctr">
+    <button id="conn">Mit Fitbit Air verbinden</button>
+  </div>
+  <p id="msg" style="text-align:center;color:var(--dim);font-size:14px;margin:6px 0 0"></p>
+</section>
+
+<style>
+.fig{position:relative;height:200px;margin-top:24px;background:var(--card);border-radius:16px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.stats div{background:var(--card);border-radius:14px;padding:12px 14px}
+.stats b{display:block;font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}
+.stats span{color:var(--dim);font-size:13px}
+</style>
+<section>
+  <div class="fig"><svg id="chart"></svg></div>
+  <div class="stats">
+    <div><span>Minimum</span><b id="mn">--</b></div>
+    <div><span>Durchschnitt</span><b id="av">--</b></div>
+    <div><span>Maximum</span><b id="mx">--</b></div>
+  </div>
+</section>
+
+<style>
+.zones{margin-top:24px}
+.zr{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px;padding:4px 0}
+.bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:5px}
+.zr em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dim)}
+.set{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px;font-size:14px;color:var(--dim)}
+.set input{width:5em;font:inherit;font-size:16px;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.set button{background:var(--card);color:var(--ink)}
+h2{font-size:16px;margin:0 0 8px}
+</style>
+<section class="zones">
+  <h2>Zeit in Pulszonen</h2>
+  <div id="zl"></div>
+  <div class="set">
+    <label for="age">Alter</label><input id="age" type="number" min="10" max="100" inputmode="numeric">
+    <span id="hrmax"></span>
+    <button id="copy">Verlauf als CSV kopieren</button>
+    <button id="reset">Zurücksetzen</button>
+  </div>
+</section>
+
+<style>
+.help{margin-top:28px;font-size:14px;color:var(--dim);border-top:1px solid var(--line);padding-top:16px}
+.help ol{padding-left:1.2em;margin:6px 0}
+</style>
+<section class="help">
+  <h2 style="color:var(--ink)">So klappt die Verbindung</h2>
+  <ol>
+    <li>Google Health App öffnen → <b>Verbindungen</b> → dein Fitbit Air → <b>Herzfrequenz teilen</b> → <b>Los geht's</b>.</li>
+    <li>Hier auf <b>Verbinden</b> tippen und das Fitbit Air in der Liste wählen.</li>
+    <li>Der Bildschirm bleibt an, solange die Seite offen ist. Bricht die Verbindung ab, verbindet sie sich automatisch neu.</li>
+  </ol>
+  <p>Funktioniert in Chrome / Edge auf Android, Windows, macOS und ChromeOS. Auf dem iPhone braucht es einen Browser mit Web Bluetooth (z. B. Bluefy). Puls-Teilen kostet am Tracker zusätzlich Akku.</p>
+</section>
+
+</div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const HR_SVC=0x180d, HR_CHR=0x2a37;
+let dev=null, chr=null, wake=null, want=false, tries=0;
+let data=[]; // {t,b}
+const zoneSec=[0,0,0,0,0,0];
+const Z=[
+ {n:'Ruhe',lo:0,c:'#8b8b93'},
+ {n:'Zone 1 · Leicht',lo:.5,c:'#4aa3ff'},
+ {n:'Zone 2 · Fettverbr.',lo:.6,c:'#1fbf5f'},
+ {n:'Zone 3 · Aerob',lo:.7,c:'#f0c400'},
+ {n:'Zone 4 · Schwelle',lo:.8,c:'#ff7a00'},
+ {n:'Zone 5 · Maximum',lo:.9,c:'#e4002b'}];
+let age=30; try{age=+localStorage.getItem('pl-age')||30}catch(e){}
+$('age').value=age;
+const hrMax=()=>Math.round(208-.7*age);
+const zoneOf=b=>{const p=b/hrMax();let z=0;Z.forEach((x,i)=>{if(p>=x.lo)z=i});return z};
+
+function setStatus(txt,cls){$('status').textContent=txt;$('dot').className='dot '+(cls||'')}
+function msg(t){$('msg').textContent=t||''}
+
+function parse(v){
+  const f=v.getUint8(0);
+  return (f&1)?v.getUint16(1,true):v.getUint8(1);
+}
+let lastT=0;
+function onHR(e){
+  const b=parse(e.target.value); if(!b) return;
+  const t=Date.now();
+  if(lastT){const dt=Math.min((t-lastT)/1000,5);zoneSec[zoneOf(b)]+=dt}
+  lastT=t;
+  data.push({t,b}); if(data.length>20000) data.shift();
+  $('bpm').textContent=b;
+  const z=zoneOf(b); $('zone').textContent=Z[z].n; $('zone').style.color=Z[z].c;
+  const h=$('heart'); h.classList.remove('beat'); void h.offsetWidth; h.classList.add('beat');
+  stats(); draw(); zones();
+}
+function stats(){
+  if(!data.length){['mn','av','mx'].forEach(i=>$(i).textContent='--');return}
+  let mn=999,mx=0,s=0; for(const d of data){mn=Math.min(mn,d.b);mx=Math.max(mx,d.b);s+=d.b}
+  $('mn').textContent=mn;$('mx').textContent=mx;$('av').textContent=Math.round(s/data.length);
+}
+const fmt=s=>{s=Math.round(s);const m=Math.floor(s/60);return m>=60?Math.floor(m/60)+' h '+(m%60)+' m':m+':'+String(s%60).padStart(2,'0')};
+function zones(){
+  const tot=zoneSec.reduce((a,b)=>a+b,0)||1, mx=hrMax();
+  $('zl').innerHTML=Z.map((z,i)=>`<div class="zr"><span>${z.n}</span><div class="bar"><i style="width:${(zoneSec[i]/tot*100).toFixed(1)}%;background:${z.c}"></i></div><em>${fmt(zoneSec[i])}</em></div>`).join('');
+  $('hrmax').textContent='Max. Puls ≈ '+mx+' bpm';
+}
+const s=$('chart');
+function draw(){
+  const W=s.clientWidth,H=s.clientHeight; if(!W) return;
+  const now=Date.now(), span=5*60e3, pts=data.filter(d=>d.t>now-span);
+  const small=W<520, pad={l:small?8:36,r:12,t:14,b:small?12:24};
+  if(pts.length<2){s.innerHTML=`<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".5" font-size="14">Verlauf der letzten 5 Minuten</text>`;return}
+  let lo=Math.min(...pts.map(p=>p.b)),hi=Math.max(...pts.map(p=>p.b));
+  lo=Math.floor((lo-5)/10)*10; hi=Math.ceil((hi+5)/10)*10;
+  const x=t=>pad.l+(t-(now-span))/span*(W-pad.l-pad.r), y=b=>pad.t+(hi-b)/(hi-lo)*(H-pad.t-pad.b);
+  let g='';
+  if(!small) for(let v=lo;v<=hi;v+=(hi-lo>60?20:10)) g+=`<line x1="${pad.l}" x2="${W-pad.r}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" opacity=".1"/><text x="${pad.l-6}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="currentColor" opacity=".5">${v}</text>`;
+  const d=pts.map((p,i)=>(i?'L':'M')+x(p.t).toFixed(1)+' '+y(p.b).toFixed(1)).join('');
+  const last=pts[pts.length-1];
+  s.innerHTML=g+`<path d="${d} L${x(last.t)} ${H-pad.b} L${x(pts[0].t)} ${H-pad.b}Z" fill="#e4002b" opacity=".12"/><path d="${d}" fill="none" stroke="#e4002b" stroke-width="2.5" stroke-linejoin="round"/><circle cx="${x(last.t)}" cy="${y(last.b)}" r="5" fill="#e4002b"/>`+(small?'':`<text x="${pad.l}" y="${H-6}" font-size="11" fill="currentColor" opacity=".5">−5 min</text><text x="${W-pad.r}" y="${H-6}" text-anchor="end" font-size="11" fill="currentColor" opacity=".5">jetzt</text>`);
+}
+const ro=new ResizeObserver(draw); ro.observe(s);
+
+async function keepAwake(){
+  try{ if('wakeLock' in navigator && !wake){ wake=await navigator.wakeLock.request('screen'); wake.addEventListener('release',()=>wake=null) } }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && want) keepAwake() });
+
+async function connectGatt(){
+  setStatus('Verbinde …','wait');
+  const srv=await dev.gatt.connect();
+  const svc=await srv.getPrimaryService(HR_SVC);
+  chr=await svc.getCharacteristic(HR_CHR);
+  chr.addEventListener('characteristicvaluechanged',onHR);
+  await chr.startNotifications();
+  tries=0; setStatus('Verbunden · '+(dev.name||'Tracker'),'on'); msg('');
+  $('conn').textContent='Trennen'; $('conn').classList.add('off');
+  keepAwake();
+}
+async function onDisc(){
+  lastT=0; $('bpm').textContent='--';
+  if(!want){setStatus('Nicht verbunden');return}
+  tries++; const wait=Math.min(30,2**tries);
+  setStatus('Verbindung verloren – neuer Versuch in '+wait+' s','wait');
+  setTimeout(async()=>{ if(!want) return; try{await connectGatt()}catch(e){onDisc()} }, wait*1000);
+}
+$('conn').addEventListener('click',async()=>{
+  if(want){ want=false; try{dev&&dev.gatt.connected&&dev.gatt.disconnect()}catch(e){}
+    try{wake&&wake.release()}catch(e){}
+    $('conn').textContent='Mit Fitbit Air verbinden'; $('conn').classList.remove('off'); setStatus('Nicht verbunden'); return }
+  if(!navigator.bluetooth){ msg('Dieser Browser unterstützt kein Web Bluetooth. Bitte die Seite direkt in Chrome öffnen (nicht in einer eingebetteten Vorschau).'); return }
+  try{
+    dev=await navigator.bluetooth.requestDevice({filters:[{services:[HR_SVC]}]});
+    dev.addEventListener('gattserverdisconnected',onDisc);
+    want=true; await connectGatt();
+  }catch(e){
+    want=false; setStatus('Nicht verbunden');
+    msg(e.name==='NotFoundError'?'Kein Gerät gewählt. Ist „Herzfrequenz teilen“ in der Google Health App aktiv?':
+        e.name==='SecurityError'?'Bluetooth ist hier blockiert. Öffne die Seite direkt in Chrome.':'Fehler: '+e.message);
+  }
+});
+$('age').addEventListener('change',()=>{const v=+$('age').value;if(v>=10&&v<=100){age=v;try{localStorage.setItem('pl-age',v)}catch(e){}zones()}});
+$('reset').addEventListener('click',()=>{data=[];zoneSec.fill(0);lastT=0;stats();draw();zones()});
+$('copy').addEventListener('click',async()=>{
+  const csv='zeit,bpm\n'+data.map(d=>new Date(d.t).toLocaleString('de-AT')+','+d.b).join('\n');
+  try{await navigator.clipboard.writeText(csv);msg(data.length+' Messwerte kopiert.')}catch(e){msg('Kopieren nicht möglich.')}
+});
+setInterval(draw,5000);
+zones(); draw();
+}
+</script>
+</body>
+</html>
